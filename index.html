@@ -126,6 +126,45 @@
     animation:blink 1.2s infinite;
   }
   @keyframes blink{0%,100%{opacity:1;}50%{opacity:0.15;}}
+  .rec.recording{color:var(--rec);}
+  .rec.off{color:var(--dim); text-shadow:none;}
+  .rec.off .dot{background:var(--dim); animation:none;}
+
+  .audio-meter{
+    display:flex;
+    align-items:center;
+    gap:6px;
+  }
+  .audio-bar{
+    width:60px;
+    height:6px;
+    background:rgba(255,255,255,0.08);
+    border-radius:2px;
+    overflow:hidden;
+    position:relative;
+  }
+  .audio-bar-fill{
+    position:absolute;
+    left:0;top:0;bottom:0;
+    width:0%;
+    background:var(--accent);
+    transition:width 0.08s linear;
+  }
+
+  label.checkbox-label{
+    display:flex;
+    align-items:center;
+    gap:6px;
+    font-size:12px;
+    color:var(--dim);
+    letter-spacing:0.03em;
+    cursor:pointer;
+    user-select:none;
+  }
+  label.checkbox-label input{
+    accent-color:var(--accent);
+    cursor:pointer;
+  }
 
   .hud-bottom{
     position:absolute;
@@ -294,11 +333,15 @@
     </div>
 
     <div class="hud-top" id="hudTop" style="display:none;">
-      <div class="rec"><span class="dot"></span>LIVE</div>
+      <div class="rec off" id="recIndicator"><span class="dot"></span><span id="recLabel">LIVE</span></div>
       <div id="resLabel">--</div>
     </div>
     <div class="hud-bottom" id="hudBottom" style="display:none;">
       <div id="devLabel">--</div>
+      <div class="audio-meter" id="audioMeter" style="display:none;">
+        <span>🎤</span>
+        <div class="audio-bar"><div class="audio-bar-fill" id="audioBarFill"></div></div>
+      </div>
       <div id="fpsLabel">-- fps</div>
     </div>
 
@@ -314,6 +357,21 @@
     <button id="refreshBtn" title="デバイス一覧を再検出">⟳ 再検出</button>
     <div class="spacer"></div>
     <button id="snapBtn" disabled>📷 スナップショット</button>
+    <button id="recordBtn" disabled>⏺ 録画開始</button>
+  </div>
+
+  <div class="controls">
+    <label class="checkbox-label">
+      <input type="checkbox" id="audioEnable" checked>
+      音声を取り込む
+    </label>
+    <select id="audioDeviceSelect" disabled>
+      <option>音声入力を検出中...</option>
+    </select>
+    <label class="checkbox-label">
+      <input type="checkbox" id="monitorAudio">
+      スピーカーで音声を再生(モニター)
+    </label>
   </div>
 
   <div class="controls">
@@ -354,6 +412,9 @@ const startBtn = document.getElementById('startBtn');
 const stopBtn = document.getElementById('stopBtn');
 const snapBtn = document.getElementById('snapBtn');
 const deviceSelect = document.getElementById('deviceSelect');
+const audioDeviceSelect = document.getElementById('audioDeviceSelect');
+const audioEnable = document.getElementById('audioEnable');
+const monitorAudio = document.getElementById('monitorAudio');
 const refreshBtn = document.getElementById('refreshBtn');
 const resSelect = document.getElementById('resSelect');
 const fpsSelect = document.getElementById('fpsSelect');
@@ -367,12 +428,26 @@ const fpsLabel = document.getElementById('fpsLabel');
 const statusText = document.getElementById('statusText');
 const clockEl = document.getElementById('clock');
 const timeSinceEl = document.getElementById('timeSince');
+const recordBtn = document.getElementById('recordBtn');
+const recIndicator = document.getElementById('recIndicator');
+const recLabel = document.getElementById('recLabel');
+const audioMeter = document.getElementById('audioMeter');
+const audioBarFill = document.getElementById('audioBarFill');
 
 let currentStream = null;
 let startTimestamp = null;
 let frameCount = 0;
 let lastFpsTime = performance.now();
 let fpsRaf = null;
+
+let mediaRecorder = null;
+let recordedChunks = [];
+let recordStartTime = null;
+let recordTimerInterval = null;
+
+let audioCtx = null;
+let analyser = null;
+let audioMeterRaf = null;
 
 function updateClock(){
   const now = new Date();
@@ -393,25 +468,45 @@ async function listDevices(){
   try{
     const devices = await navigator.mediaDevices.enumerateDevices();
     const cams = devices.filter(d => d.kind === 'videoinput');
+    const mics = devices.filter(d => d.kind === 'audioinput');
+
     deviceSelect.innerHTML = '';
     if(cams.length === 0){
       deviceSelect.innerHTML = '<option value="">カメラが見つかりません</option>';
-      return;
+    } else {
+      cams.forEach((cam, i) => {
+        const opt = document.createElement('option');
+        opt.value = cam.deviceId;
+        opt.textContent = cam.label || `入力デバイス ${i+1}`;
+        deviceSelect.appendChild(opt);
+      });
+      deviceSelect.disabled = false;
     }
-    cams.forEach((cam, i) => {
-      const opt = document.createElement('option');
-      opt.value = cam.deviceId;
-      opt.textContent = cam.label || `入力デバイス ${i+1}`;
-      deviceSelect.appendChild(opt);
-    });
-    deviceSelect.disabled = false;
     deviceCountEl.textContent = cams.length;
+
+    audioDeviceSelect.innerHTML = '';
+    if(mics.length === 0){
+      audioDeviceSelect.innerHTML = '<option value="">マイクが見つかりません</option>';
+      audioDeviceSelect.disabled = true;
+    } else {
+      const autoOpt = document.createElement('option');
+      autoOpt.value = '';
+      autoOpt.textContent = '音声入力: 自動';
+      audioDeviceSelect.appendChild(autoOpt);
+      mics.forEach((mic, i) => {
+        const opt = document.createElement('option');
+        opt.value = mic.deviceId;
+        opt.textContent = mic.label || `音声入力 ${i+1}`;
+        audioDeviceSelect.appendChild(opt);
+      });
+      audioDeviceSelect.disabled = false;
+    }
   }catch(e){
     console.error(e);
   }
 }
 
-async function startCamera(deviceId){
+async function startCamera(deviceId, audioDeviceId){
   stopCamera();
   statusText.textContent = 'アクセス許可を待っています...';
   try{
@@ -430,10 +525,18 @@ async function startCamera(deviceId){
       videoConstraints.frameRate = { ideal: Number(fpsVal) };
     }
 
-    const constraints = { video: videoConstraints, audio: false };
+    let audioConstraints = false;
+    if(audioEnable.checked){
+      audioConstraints = audioDeviceId
+        ? { deviceId: { exact: audioDeviceId }, echoCancellation: true, noiseSuppression: true }
+        : { echoCancellation: true, noiseSuppression: true };
+    }
+
+    const constraints = { video: videoConstraints, audio: audioConstraints };
     const stream = await navigator.mediaDevices.getUserMedia(constraints);
     currentStream = stream;
     video.srcObject = stream;
+    video.muted = !monitorAudio.checked; // モニター再生OFFならミュート(ハウリング防止)
     await video.play();
 
     placeholder.style.display = 'none';
@@ -442,6 +545,7 @@ async function startCamera(deviceId){
     startBtn.disabled = true;
     stopBtn.disabled = false;
     snapBtn.disabled = false;
+    recordBtn.disabled = false;
     statusText.textContent = '映像取得中';
     startTimestamp = Date.now();
 
@@ -450,11 +554,27 @@ async function startCamera(deviceId){
     resLabel.textContent = `${settings.width || '?'} × ${settings.height || '?'}`;
     devLabel.textContent = track.label || 'デバイス不明';
 
+    const audioTracks = stream.getAudioTracks();
+    if(audioTracks.length > 0){
+      audioMeter.style.display = 'flex';
+      setupAudioMeter(stream);
+    } else {
+      audioMeter.style.display = 'none';
+    }
+
     await listDevices();
     if(deviceId){
       deviceSelect.value = deviceId;
     } else if(settings.deviceId){
       deviceSelect.value = settings.deviceId;
+    }
+    if(audioTracks.length > 0){
+      const aSettings = audioTracks[0].getSettings();
+      if(audioDeviceId){
+        audioDeviceSelect.value = audioDeviceId;
+      } else if(aSettings.deviceId){
+        audioDeviceSelect.value = aSettings.deviceId;
+      }
     }
 
     frameCount = 0;
@@ -463,8 +583,41 @@ async function startCamera(deviceId){
   }catch(err){
     console.error(err);
     statusText.textContent = 'エラー: ' + (err.message || 'カメラにアクセスできません');
-    placeholder.querySelector('div').textContent = 'カメラへのアクセスが拒否されたか、利用できません';
+    placeholder.querySelector('div').textContent = 'カメラ/マイクへのアクセスが拒否されたか、利用できません';
   }
+}
+
+function setupAudioMeter(stream){
+  try{
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const source = audioCtx.createMediaStreamSource(stream);
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 256;
+    source.connect(analyser);
+    const data = new Uint8Array(analyser.frequencyBinCount);
+
+    function updateMeter(){
+      analyser.getByteFrequencyData(data);
+      const avg = data.reduce((a,b) => a+b, 0) / data.length;
+      const pct = Math.min(100, Math.round((avg / 160) * 100));
+      audioBarFill.style.width = pct + '%';
+      audioMeterRaf = requestAnimationFrame(updateMeter);
+    }
+    updateMeter();
+  }catch(e){
+    console.error('音声メーターの初期化に失敗:', e);
+  }
+}
+
+function stopAudioMeter(){
+  if(audioMeterRaf) cancelAnimationFrame(audioMeterRaf);
+  audioMeterRaf = null;
+  if(audioCtx){
+    audioCtx.close().catch(()=>{});
+    audioCtx = null;
+  }
+  analyser = null;
+  audioBarFill.style.width = '0%';
 }
 
 function countFrames(){
@@ -481,11 +634,16 @@ function countFrames(){
 }
 
 function stopCamera(){
+  if(mediaRecorder && mediaRecorder.state !== 'inactive'){
+    stopRecording();
+  }
   if(currentStream){
     currentStream.getTracks().forEach(t => t.stop());
     currentStream = null;
   }
   if(fpsRaf) cancelAnimationFrame(fpsRaf);
+  stopAudioMeter();
+  audioMeter.style.display = 'none';
   video.srcObject = null;
   placeholder.style.display = 'flex';
   hudTop.style.display = 'none';
@@ -493,8 +651,82 @@ function stopCamera(){
   startBtn.disabled = false;
   stopBtn.disabled = true;
   snapBtn.disabled = true;
+  recordBtn.disabled = true;
   statusText.textContent = '待機中';
   startTimestamp = null;
+}
+
+function pickMimeType(){
+  const candidates = [
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm'
+  ];
+  for(const type of candidates){
+    if(window.MediaRecorder && MediaRecorder.isTypeSupported(type)){
+      return type;
+    }
+  }
+  return '';
+}
+
+function startRecording(){
+  if(!currentStream) return;
+  if(!window.MediaRecorder){
+    alert('このブラウザは録画(MediaRecorder)に対応していません');
+    return;
+  }
+  recordedChunks = [];
+  const mimeType = pickMimeType();
+  try{
+    mediaRecorder = mimeType
+      ? new MediaRecorder(currentStream, { mimeType })
+      : new MediaRecorder(currentStream);
+  }catch(e){
+    console.error(e);
+    alert('録画を開始できませんでした: ' + e.message);
+    return;
+  }
+
+  mediaRecorder.ondataavailable = (e) => {
+    if(e.data && e.data.size > 0) recordedChunks.push(e.data);
+  };
+  mediaRecorder.onstop = () => {
+    if(recordedChunks.length === 0) return;
+    const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || 'video/webm' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const ts = new Date().toISOString().replace(/[:.]/g,'-');
+    a.href = url;
+    a.download = `recording-${ts}.webm`;
+    a.click();
+    URL.revokeObjectURL(url);
+    recordedChunks = [];
+  };
+
+  mediaRecorder.start(1000); // 1秒ごとにチャンクを確定
+  recordStartTime = Date.now();
+  recordBtn.textContent = '⏹ 録画停止';
+  recIndicator.classList.remove('off');
+  recIndicator.classList.add('recording');
+  recordTimerInterval = setInterval(() => {
+    const sec = Math.floor((Date.now() - recordStartTime) / 1000);
+    const m = String(Math.floor(sec/60)).padStart(2,'0');
+    const s = String(sec%60).padStart(2,'0');
+    recLabel.textContent = `REC ${m}:${s}`;
+  }, 500);
+}
+
+function stopRecording(){
+  if(mediaRecorder && mediaRecorder.state !== 'inactive'){
+    mediaRecorder.stop();
+  }
+  if(recordTimerInterval) clearInterval(recordTimerInterval);
+  recordTimerInterval = null;
+  recordBtn.textContent = '⏺ 録画開始';
+  recIndicator.classList.remove('recording');
+  recIndicator.classList.add('off');
+  recLabel.textContent = 'LIVE';
 }
 
 function takeSnapshot(){
@@ -517,23 +749,44 @@ function takeSnapshot(){
 
 startBtn.addEventListener('click', () => {
   const selected = deviceSelect.value;
-  startCamera(selected || undefined);
+  const selectedAudio = audioDeviceSelect.value;
+  startCamera(selected || undefined, selectedAudio || undefined);
 });
 stopBtn.addEventListener('click', stopCamera);
 snapBtn.addEventListener('click', takeSnapshot);
+recordBtn.addEventListener('click', () => {
+  if(!mediaRecorder || mediaRecorder.state === 'inactive'){
+    startRecording();
+  } else {
+    stopRecording();
+  }
+});
 deviceSelect.addEventListener('change', () => {
   if(currentStream){
-    startCamera(deviceSelect.value);
+    startCamera(deviceSelect.value, audioDeviceSelect.value || undefined);
   }
+});
+audioDeviceSelect.addEventListener('change', () => {
+  if(currentStream){
+    startCamera(deviceSelect.value || undefined, audioDeviceSelect.value);
+  }
+});
+audioEnable.addEventListener('change', () => {
+  if(currentStream){
+    startCamera(deviceSelect.value || undefined, audioDeviceSelect.value || undefined);
+  }
+});
+monitorAudio.addEventListener('change', () => {
+  video.muted = !monitorAudio.checked;
 });
 
 refreshBtn.addEventListener('click', listDevices);
 
 resSelect.addEventListener('change', () => {
-  if(currentStream) startCamera(deviceSelect.value);
+  if(currentStream) startCamera(deviceSelect.value, audioDeviceSelect.value || undefined);
 });
 fpsSelect.addEventListener('change', () => {
-  if(currentStream) startCamera(deviceSelect.value);
+  if(currentStream) startCamera(deviceSelect.value, audioDeviceSelect.value || undefined);
 });
 
 function isFullscreen(){

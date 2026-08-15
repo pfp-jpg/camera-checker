@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MONITOR / カメラビューア</title>
+<style>
+  :root{
+    --bg: #0b0d0c;
+    --panel: #121513;
+    --line: #2a302c;
+    --text: #e7ede8;
+    --dim: #8a9690;
+    --accent: #7cff9e;
+    --accent-dim: #3f8f57;
+    --rec: #ff5c5c;
+    --mono: 'IBM Plex Mono','SFMono-Regular',Consolas,monospace;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--bg);
+    color:var(--text);
+    font-family:var(--mono);
+    display:flex;
+    flex-direction:column;
+    min-height:100vh;
+  }
+
+  header{
+    padding:18px 24px 12px;
+    border-bottom:1px solid var(--line);
+    display:flex;
+    align-items:baseline;
+    justify-content:space-between;
+    flex-wrap:wrap;
+    gap:8px;
+  }
+  .brand{
+    font-size:13px;
+    letter-spacing:0.18em;
+    color:var(--dim);
+    text-transform:uppercase;
+  }
+  .brand b{color:var(--text);}
+  .clock{
+    font-size:12px;
+    color:var(--dim);
+    letter-spacing:0.05em;
+  }
+
+  main{
+    flex:1;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    padding:24px;
+    gap:16px;
+  }
+
+  .stage{
+    position:relative;
+    width:100%;
+    max-width:960px;
+    aspect-ratio:16/9;
+    background:#000;
+    border:1px solid var(--line);
+    border-radius:2px;
+    overflow:hidden;
+  }
+  video{
+    width:100%;
+    height:100%;
+    object-fit:cover;
+    display:block;
+    background:#000;
+  }
+  .scan{
+    position:absolute;
+    inset:0;
+    pointer-events:none;
+    background:repeating-linear-gradient(
+      0deg,
+      rgba(255,255,255,0.0) 0px,
+      rgba(255,255,255,0.0) 2px,
+      rgba(0,0,0,0.05) 3px
+    );
+    mix-blend-mode:overlay;
+    opacity:0.4;
+  }
+  .corner{
+    position:absolute;
+    width:18px;
+    height:18px;
+    border-color:var(--accent);
+    opacity:0.85;
+  }
+  .corner.tl{top:10px;left:10px;border-top:2px solid;border-left:2px solid;}
+  .corner.tr{top:10px;right:10px;border-top:2px solid;border-right:2px solid;}
+  .corner.bl{bottom:10px;left:10px;border-bottom:2px solid;border-left:2px solid;}
+  .corner.br{bottom:10px;right:10px;border-bottom:2px solid;border-right:2px solid;}
+
+  .hud-top{
+    position:absolute;
+    top:12px;
+    left:12px;
+    right:12px;
+    display:flex;
+    justify-content:space-between;
+    font-size:11px;
+    letter-spacing:0.08em;
+    color:var(--accent);
+    text-shadow:0 0 6px rgba(124,255,158,0.4);
+    pointer-events:none;
+  }
+  .rec{
+    display:flex;
+    align-items:center;
+    gap:6px;
+    color:var(--rec);
+    text-shadow:0 0 6px rgba(255,92,92,0.5);
+  }
+  .rec .dot{
+    width:7px;height:7px;border-radius:50%;
+    background:var(--rec);
+    animation:blink 1.2s infinite;
+  }
+  @keyframes blink{0%,100%{opacity:1;}50%{opacity:0.15;}}
+
+  .hud-bottom{
+    position:absolute;
+    bottom:12px;
+    left:12px;
+    right:12px;
+    display:flex;
+    justify-content:space-between;
+    font-size:11px;
+    color:var(--accent);
+    letter-spacing:0.05em;
+    text-shadow:0 0 6px rgba(124,255,158,0.4);
+    pointer-events:none;
+  }
+
+  .placeholder{
+    position:absolute;
+    inset:0;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    gap:10px;
+    color:var(--dim);
+    font-size:13px;
+    text-align:center;
+    padding:20px;
+  }
+  .placeholder svg{opacity:0.5;}
+
+  .stage:fullscreen{
+    max-width:none;
+    width:100vw;
+    height:100vh;
+    aspect-ratio:auto;
+    border:none;
+    border-radius:0;
+  }
+  .stage:-webkit-full-screen{
+    max-width:none;
+    width:100vw;
+    height:100vh;
+    border:none;
+  }
+  .stage:fullscreen video{
+    object-fit:contain;
+  }
+
+  .fsBtn{
+    position:absolute;
+    top:34px;
+    right:10px;
+    z-index:5;
+    background:rgba(11,13,12,0.55);
+    border:1px solid var(--line);
+    color:var(--accent);
+    font-family:var(--mono);
+    font-size:14px;
+    line-height:1;
+    padding:7px 9px;
+    border-radius:2px;
+    cursor:pointer;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    opacity:0.85;
+    transition:opacity 0.15s ease, border-color 0.15s ease;
+    pointer-events:auto;
+  }
+  .fsBtn:hover{opacity:1; border-color:var(--accent);}
+  .stage:fullscreen .fsBtn{top:40px; right:16px;}
+
+  .controls{
+    width:100%;
+    max-width:960px;
+    display:flex;
+    align-items:center;
+    gap:12px;
+    flex-wrap:wrap;
+  }
+
+  select, button{
+    font-family:var(--mono);
+    font-size:12px;
+    background:var(--panel);
+    color:var(--text);
+    border:1px solid var(--line);
+    padding:9px 14px;
+    border-radius:2px;
+    cursor:pointer;
+    letter-spacing:0.03em;
+  }
+  select{
+    min-width:180px;
+  }
+  button{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    transition:border-color 0.15s ease, color 0.15s ease;
+  }
+  button:hover{border-color:var(--accent); color:var(--accent);}
+  button:disabled{opacity:0.35; cursor:not-allowed;}
+
+  #startBtn{
+    background:var(--accent);
+    color:#08130c;
+    border-color:var(--accent);
+    font-weight:600;
+  }
+  #startBtn:hover{color:#08130c; filter:brightness(1.08);}
+
+  .spacer{flex:1;}
+
+  .status-line{
+    width:100%;
+    max-width:960px;
+    font-size:11px;
+    color:var(--dim);
+    border-top:1px dashed var(--line);
+    padding-top:10px;
+    display:flex;
+    justify-content:space-between;
+    flex-wrap:wrap;
+    gap:6px;
+  }
+  .status-line span b{color:var(--text);}
+
+  footer{
+    padding:14px 24px;
+    border-top:1px solid var(--line);
+    font-size:10px;
+    color:var(--dim);
+    letter-spacing:0.08em;
+    text-align:center;
+  }
+
+  @media (max-width:520px){
+    header{padding:14px 16px 10px;}
+    main{padding:16px;}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand"><b>MONITOR</b> // カメラ入力ビューア</div>
+  <div class="clock" id="clock">--:--:--</div>
+</header>
+
+<main>
+  <div class="stage" id="stage">
+    <video id="video" autoplay playsinline muted></video>
+    <div class="scan"></div>
+    <div class="corner tl"></div>
+    <div class="corner tr"></div>
+    <div class="corner bl"></div>
+    <div class="corner br"></div>
+
+    <div class="placeholder" id="placeholder">
+      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2">
+        <path d="M15 10l4.55-2.28A1 1 0 0121 8.6v6.8a1 1 0 01-1.45.9L15 14"/>
+        <rect x="3" y="6" width="12" height="12" rx="1.5"/>
+      </svg>
+      <div>「映像を開始」を押してカメラへのアクセスを許可してください</div>
+    </div>
+
+    <div class="hud-top" id="hudTop" style="display:none;">
+      <div class="rec"><span class="dot"></span>LIVE</div>
+      <div id="resLabel">--</div>
+    </div>
+    <div class="hud-bottom" id="hudBottom" style="display:none;">
+      <div id="devLabel">--</div>
+      <div id="fpsLabel">-- fps</div>
+    </div>
+
+    <button class="fsBtn" id="fsBtn" title="フルスクリーン切替">⛶</button>
+  </div>
+
+  <div class="controls">
+    <button id="startBtn">▶ 映像を開始</button>
+    <button id="stopBtn" disabled>■ 停止</button>
+    <select id="deviceSelect" disabled>
+      <option>入力デバイスを検出中...</option>
+    </select>
+    <button id="refreshBtn" title="デバイス一覧を再検出">⟳ 再検出</button>
+    <div class="spacer"></div>
+    <button id="snapBtn" disabled>📷 スナップショット</button>
+  </div>
+
+  <div class="controls">
+    <select id="resSelect">
+      <option value="">解像度: 自動</option>
+      <option value="1920x1080">1920 × 1080 (FHD)</option>
+      <option value="1280x720">1280 × 720 (HD)</option>
+      <option value="3840x2160">3840 × 2160 (4K)</option>
+      <option value="720x480">720 × 480 (SD)</option>
+    </select>
+    <select id="fpsSelect">
+      <option value="">フレームレート: 自動</option>
+      <option value="60">60 fps</option>
+      <option value="30">30 fps</option>
+      <option value="25">25 fps</option>
+      <option value="15">15 fps</option>
+    </select>
+  </div>
+
+  <div class="status-line">
+    <span>STATUS: <b id="statusText">待機中</b></span>
+    <span id="timeSince"></span>
+  </div>
+
+  <div class="status-line" id="deviceCountLine">
+    <span>検出された映像入力デバイス: <b id="deviceCount">--</b></span>
+    <span>キャプチャカード・外部カメラも自動的に一覧に表示されます</span>
+  </div>
+</main>
+
+<footer>この映像はブラウザ内でのみ処理され、どこにも送信されません</footer>
+
+<script>
+const stage = document.getElementById('stage');
+const fsBtn = document.getElementById('fsBtn');
+const video = document.getElementById('video');
+const startBtn = document.getElementById('startBtn');
+const stopBtn = document.getElementById('stopBtn');
+const snapBtn = document.getElementById('snapBtn');
+const deviceSelect = document.getElementById('deviceSelect');
+const refreshBtn = document.getElementById('refreshBtn');
+const resSelect = document.getElementById('resSelect');
+const fpsSelect = document.getElementById('fpsSelect');
+const deviceCountEl = document.getElementById('deviceCount');
+const placeholder = document.getElementById('placeholder');
+const hudTop = document.getElementById('hudTop');
+const hudBottom = document.getElementById('hudBottom');
+const resLabel = document.getElementById('resLabel');
+const devLabel = document.getElementById('devLabel');
+const fpsLabel = document.getElementById('fpsLabel');
+const statusText = document.getElementById('statusText');
+const clockEl = document.getElementById('clock');
+const timeSinceEl = document.getElementById('timeSince');
+
+let currentStream = null;
+let startTimestamp = null;
+let frameCount = 0;
+let lastFpsTime = performance.now();
+let fpsRaf = null;
+
+function updateClock(){
+  const now = new Date();
+  clockEl.textContent = now.toLocaleTimeString('ja-JP', {hour12:false});
+  if(startTimestamp){
+    const sec = Math.floor((Date.now()-startTimestamp)/1000);
+    const m = String(Math.floor(sec/60)).padStart(2,'0');
+    const s = String(sec%60).padStart(2,'0');
+    timeSinceEl.textContent = `経過時間: ${m}:${s}`;
+  } else {
+    timeSinceEl.textContent = '';
+  }
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+async function listDevices(){
+  try{
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const cams = devices.filter(d => d.kind === 'videoinput');
+    deviceSelect.innerHTML = '';
+    if(cams.length === 0){
+      deviceSelect.innerHTML = '<option value="">カメラが見つかりません</option>';
+      return;
+    }
+    cams.forEach((cam, i) => {
+      const opt = document.createElement('option');
+      opt.value = cam.deviceId;
+      opt.textContent = cam.label || `入力デバイス ${i+1}`;
+      deviceSelect.appendChild(opt);
+    });
+    deviceSelect.disabled = false;
+    deviceCountEl.textContent = cams.length;
+  }catch(e){
+    console.error(e);
+  }
+}
+
+async function startCamera(deviceId){
+  stopCamera();
+  statusText.textContent = 'アクセス許可を待っています...';
+  try{
+    const videoConstraints = deviceId
+      ? { deviceId: { exact: deviceId } }
+      : { facingMode: 'user' };
+
+    const resVal = resSelect.value;
+    if(resVal){
+      const [w, h] = resVal.split('x').map(Number);
+      videoConstraints.width = { ideal: w };
+      videoConstraints.height = { ideal: h };
+    }
+    const fpsVal = fpsSelect.value;
+    if(fpsVal){
+      videoConstraints.frameRate = { ideal: Number(fpsVal) };
+    }
+
+    const constraints = { video: videoConstraints, audio: false };
+    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    currentStream = stream;
+    video.srcObject = stream;
+    await video.play();
+
+    placeholder.style.display = 'none';
+    hudTop.style.display = 'flex';
+    hudBottom.style.display = 'flex';
+    startBtn.disabled = true;
+    stopBtn.disabled = false;
+    snapBtn.disabled = false;
+    statusText.textContent = '映像取得中';
+    startTimestamp = Date.now();
+
+    const track = stream.getVideoTracks()[0];
+    const settings = track.getSettings();
+    resLabel.textContent = `${settings.width || '?'} × ${settings.height || '?'}`;
+    devLabel.textContent = track.label || 'デバイス不明';
+
+    await listDevices();
+    if(deviceId){
+      deviceSelect.value = deviceId;
+    } else if(settings.deviceId){
+      deviceSelect.value = settings.deviceId;
+    }
+
+    frameCount = 0;
+    lastFpsTime = performance.now();
+    countFrames();
+  }catch(err){
+    console.error(err);
+    statusText.textContent = 'エラー: ' + (err.message || 'カメラにアクセスできません');
+    placeholder.querySelector('div').textContent = 'カメラへのアクセスが拒否されたか、利用できません';
+  }
+}
+
+function countFrames(){
+  frameCount++;
+  const now = performance.now();
+  if(now - lastFpsTime >= 1000){
+    fpsLabel.textContent = `${frameCount} fps`;
+    frameCount = 0;
+    lastFpsTime = now;
+  }
+  if(currentStream){
+    fpsRaf = requestAnimationFrame(countFrames);
+  }
+}
+
+function stopCamera(){
+  if(currentStream){
+    currentStream.getTracks().forEach(t => t.stop());
+    currentStream = null;
+  }
+  if(fpsRaf) cancelAnimationFrame(fpsRaf);
+  video.srcObject = null;
+  placeholder.style.display = 'flex';
+  hudTop.style.display = 'none';
+  hudBottom.style.display = 'none';
+  startBtn.disabled = false;
+  stopBtn.disabled = true;
+  snapBtn.disabled = true;
+  statusText.textContent = '待機中';
+  startTimestamp = null;
+}
+
+function takeSnapshot(){
+  if(!currentStream) return;
+  const canvas = document.createElement('canvas');
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  canvas.toBlob(blob => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const ts = new Date().toISOString().replace(/[:.]/g,'-');
+    a.href = url;
+    a.download = `snapshot-${ts}.png`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, 'image/png');
+}
+
+startBtn.addEventListener('click', () => {
+  const selected = deviceSelect.value;
+  startCamera(selected || undefined);
+});
+stopBtn.addEventListener('click', stopCamera);
+snapBtn.addEventListener('click', takeSnapshot);
+deviceSelect.addEventListener('change', () => {
+  if(currentStream){
+    startCamera(deviceSelect.value);
+  }
+});
+
+refreshBtn.addEventListener('click', listDevices);
+
+resSelect.addEventListener('change', () => {
+  if(currentStream) startCamera(deviceSelect.value);
+});
+fpsSelect.addEventListener('change', () => {
+  if(currentStream) startCamera(deviceSelect.value);
+});
+
+function isFullscreen(){
+  return document.fullscreenElement === stage;
+}
+
+async function toggleFullscreen(){
+  try{
+    if(!isFullscreen()){
+      if(stage.requestFullscreen){
+        await stage.requestFullscreen();
+      } else if(stage.webkitRequestFullscreen){
+        stage.webkitRequestFullscreen();
+      }
+    } else {
+      if(document.exitFullscreen){
+        await document.exitFullscreen();
+      } else if(document.webkitExitFullscreen){
+        document.webkitExitFullscreen();
+      }
+    }
+  }catch(e){
+    console.error(e);
+  }
+}
+
+function onFullscreenChange(){
+  fsBtn.textContent = isFullscreen() ? '⛶ 解除' : '⛶';
+  fsBtn.title = isFullscreen() ? 'フルスクリーン解除' : 'フルスクリーン切替';
+}
+
+fsBtn.addEventListener('click', toggleFullscreen);
+document.addEventListener('fullscreenchange', onFullscreenChange);
+document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+stage.addEventListener('dblclick', toggleFullscreen);
+
+navigator.mediaDevices?.addEventListener?.('devicechange', listDevices);
+listDevices();
+</script>
+
+</body>
+</html>

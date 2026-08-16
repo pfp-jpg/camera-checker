@@ -527,9 +527,19 @@ async function startCamera(deviceId, audioDeviceId){
 
     let audioConstraints = false;
     if(audioEnable.checked){
+      // キャプチャカード経由の音声は「人の声」ではないため、
+      // エコーキャンセル/ノイズ抑制/自動音量調整は全てOFFにして
+      // 音声劣化を防ぐ(OBS等と同様、素通しに近い状態にする)
+      const rawAudioOpts = {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+        sampleRate: { ideal: 48000 },
+        channelCount: { ideal: 2 }
+      };
       audioConstraints = audioDeviceId
-        ? { deviceId: { exact: audioDeviceId }, echoCancellation: true, noiseSuppression: true }
-        : { echoCancellation: true, noiseSuppression: true };
+        ? { deviceId: { exact: audioDeviceId }, ...rawAudioOpts }
+        : rawAudioOpts;
     }
 
     const constraints = { video: videoConstraints, audio: audioConstraints };
